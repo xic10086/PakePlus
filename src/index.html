@@ -5,61 +5,56 @@
 <title>左侧边待办便签</title>
 <style>
   * { box-sizing: border-box; }
+
   html, body {
     margin: 0;
+    padding: 0;
     width: 100%;
     height: 100%;
     overflow: hidden;
-    font-family: "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
     background: transparent;
+    font-family: "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
   }
 
-  button, input, select, textarea {
-    font-family: inherit;
-  }
+  button, input, select, textarea { font-family: inherit; }
 
-  /* 收起：较亮的低饱和橙色毛玻璃小标签 */
   #sidebar {
     position: fixed;
     left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 22px;
-    height: 64px;
-    background: rgba(255, 186, 120, 0.78);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border-radius: 0 10px 10px 0;
-    box-shadow: 2px 0 8px rgba(0,0,0,.10);
-    transition: width .4s ease, height .4s ease, background .4s ease;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    background: #FFBA78;
     overflow: hidden;
     z-index: 9999;
     display: flex;
     align-items: stretch;
+    transition: background .2s ease;
   }
 
   #sidebar:not(.expanded):hover {
-    background: rgba(255, 186, 120, 0.96);
+    background: #FFB066;
   }
 
-  /* 展开：保持原米白毛玻璃 */
   #sidebar.expanded {
-    width: 340px;
-    max-width: 100vw;
-    height: 70vh;
-    max-height: 560px;
-    min-height: 320px;
-    background: rgba(255, 246, 236, 0.62);
-    backdrop-filter: blur(14px) saturate(120%);
-    -webkit-backdrop-filter: blur(14px) saturate(120%);
+    background: #FFF6EC;
   }
 
-  /* 点击热区，无箭头 */
+  /* 收起时整块都是拖动/点击热区，竖排“便签”二字 */
   #label {
-    width: 22px;
-    flex: 0 0 22px;
+    width: 100%;
+    height: 100%;
     cursor: pointer;
     user-select: none;
+    -webkit-user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    writing-mode: vertical-rl;
+    font-size: 13px;
+    font-weight: bold;
+    color: #a35a1a;
+    letter-spacing: 2px;
   }
 
   #sidebar.expanded #label { display: none; }
@@ -75,6 +70,12 @@
   #sidebar.expanded #content {
     display: flex;
     flex-direction: column;
+    animation: fadeIn .18s ease;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
   }
 
   .tabs {
@@ -84,7 +85,6 @@
     flex: 0 0 auto;
   }
 
-  /* 标签页：背景透明，低饱和浅橙色 */
   .tab {
     flex: 1;
     padding: 6px 4px;
@@ -134,7 +134,6 @@
     align-items: center;
   }
 
-  /* 输入框：灰色边框，稍宽，浅灰底 */
   #todoInput {
     flex: 1;
     min-width: 0;
@@ -189,10 +188,7 @@
   .todo-item { cursor: pointer; }
   .todo-item:hover { background: rgba(255,255,255,0.35); }
 
-  .todo-text {
-    flex: 1;
-    word-break: break-all;
-  }
+  .todo-text { flex: 1; word-break: break-all; }
 
   .done-item span {
     flex: 1;
@@ -208,10 +204,7 @@
     border-bottom: none;
   }
 
-  .small-btn {
-    padding: 3px 6px;
-    font-size: 11px;
-  }
+  .small-btn { padding: 3px 6px; font-size: 11px; }
 
   .tip {
     font-size: 11px;
@@ -224,7 +217,7 @@
 <body>
 
 <div id="sidebar">
-  <div id="label" title="点击展开"></div>
+  <div id="label" title="点击展开 / 按住上下拖动">便签</div>
 
   <div id="content">
     <div class="tabs">
@@ -256,6 +249,83 @@
 
 <script>
 (function () {
+  // ============================================
+  // 0. 检测 TauriApi
+  // ============================================
+  function getAppWindow() {
+    if (!window.__TAURI__ || !window.__TAURI__.window) return null;
+    return window.__TAURI__.window.getCurrentWindow();
+  }
+
+  if (!getAppWindow()) {
+    console.error('TauriApi 不可用：请检查 PakePlus 是否勾选 TauriApi，并重新打包。');
+  }
+
+  // ============================================
+  // 1. 窗口尺寸与位置
+  // ============================================
+  var COLLAPSED = { width: 22, height: 64 };
+  var EXPANDED  = { width: 340, height: 400 };
+
+  function getScreenH() {
+    return (window.screen && (window.screen.availHeight || window.screen.height)) || 800;
+  }
+
+  function clamp(v, min, max) {
+    return Math.min(Math.max(v, min), max);
+  }
+
+  var anchorY = Math.max(0, Math.round((getScreenH() - COLLAPSED.height) / 2));
+
+  async function applyWindowState(width, height) {
+    var appWindow = getAppWindow();
+    if (!appWindow) return;
+
+    var LogicalSize = window.__TAURI__.window.LogicalSize;
+    var LogicalPosition = window.__TAURI__.window.LogicalPosition;
+
+    var screenH = getScreenH();
+    var maxY = Math.max(0, screenH - height);
+    var y = clamp(anchorY, 0, maxY);
+
+    try {
+      await appWindow.setSize(new LogicalSize(width, height));
+    } catch (e) {
+      console.warn('setSize 失败', e);
+    }
+
+    try {
+      await appWindow.setPosition(new LogicalPosition(0, y));
+      anchorY = y;
+    } catch (e) {
+      console.warn('setPosition 失败', e);
+    }
+  }
+
+  window.__resizeToCollapsed = function () {
+    return applyWindowState(COLLAPSED.width, COLLAPSED.height);
+  };
+  window.__resizeToExpanded = function () {
+    return applyWindowState(EXPANDED.width, EXPANDED.height);
+  };
+
+  function initCollapsed() {
+    setTimeout(function () {
+      if (typeof window.__resizeToCollapsed === 'function') {
+        window.__resizeToCollapsed();
+      }
+    }, 150);
+  }
+
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    initCollapsed();
+  } else {
+    window.addEventListener('DOMContentLoaded', initCollapsed);
+  }
+
+  // ============================================
+  // 2. 便签逻辑
+  // ============================================
   var MAX_ITEMS = 10;
   var STORAGE_KEY = 'side_todo_v3';
 
@@ -276,6 +346,81 @@
   var statusTimer = null;
   var hideTimer = null;
 
+  // ============================================
+  // 3. 拖动：只改 Y，X 固定 0
+  // ============================================
+  var dragging = false;
+  var moved = false;
+  var startScreenY = 0;
+  var startWinY = 0;
+  var rafId = 0;
+  var pendingY = null;
+
+  function moveWindowY(y) {
+    var appWindow = getAppWindow();
+    if (!appWindow) return;
+    var LogicalPosition = window.__TAURI__.window.LogicalPosition;
+    appWindow.setPosition(new LogicalPosition(0, y)).catch(function () {});
+  }
+
+  function scheduleMove(y) {
+    pendingY = y;
+    if (rafId) return;
+    rafId = requestAnimationFrame(function () {
+      rafId = 0;
+      if (pendingY !== null) {
+        moveWindowY(pendingY);
+        anchorY = pendingY;
+        pendingY = null;
+      }
+    });
+  }
+
+  label.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    if (sidebar.classList.contains('expanded')) return;
+    dragging = true;
+    moved = false;
+    startScreenY = e.screenY;
+    startWinY = anchorY;
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    // 兜底：鼠标已松开但没收到 mouseup
+    if (e.buttons === 0) {
+      dragging = false;
+      setTimeout(function () { moved = false; }, 60);
+      return;
+    }
+    var dy = e.screenY - startScreenY;
+    if (Math.abs(dy) > 5) moved = true;
+    if (!moved) return;
+
+    var screenH = getScreenH();
+    var newY = clamp(startWinY + dy, 0, screenH - COLLAPSED.height);
+    scheduleMove(newY);
+  });
+
+  document.addEventListener('mouseup', function () {
+    if (!dragging) return;
+    dragging = false;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (pendingY !== null) {
+      moveWindowY(pendingY);
+      anchorY = pendingY;
+      pendingY = null;
+    }
+    setTimeout(function () { moved = false; }, 60);
+  });
+
+  // ============================================
+  // 4. 数据与渲染
+  // ============================================
   function load() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
@@ -286,29 +431,17 @@
         }
       }
     } catch (e) {}
-    if (state.todos.length > MAX_ITEMS) {
-      state.todos = state.todos.slice(0, MAX_ITEMS);
-    }
-    if (state.done.length > MAX_ITEMS) {
-      state.done = state.done.slice(-MAX_ITEMS);
-    }
+    if (state.todos.length > MAX_ITEMS) state.todos = state.todos.slice(0, MAX_ITEMS);
+    if (state.done.length > MAX_ITEMS) state.done = state.done.slice(-MAX_ITEMS);
   }
 
   function save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
   function escapeHtml(str) {
     return String(str).replace(/[&<>"']/g, function (c) {
-      return {
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-      }[c];
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
 
@@ -354,53 +487,41 @@
   function addTodo() {
     var text = input.value.trim();
     if (!text) return;
-
     if (state.todos.length >= MAX_ITEMS) {
       showStatus('待办最多保存 10 条，请先完成或清理');
       return;
     }
-
     state.todos.push(text);
     input.value = '';
-    save();
-    render();
-    input.focus();
+    save(); render(); input.focus();
   }
 
   function completeTodo(index) {
     if (index < 0 || index >= state.todos.length) return;
-
     var item = state.todos.splice(index, 1)[0];
-
     if (state.done.length >= MAX_ITEMS) {
       state.done.shift();
       showStatus('已完成已满 10 条，已自动移除最早一条');
     }
-
     state.done.push(item);
-    save();
-    render();
+    save(); render();
   }
 
   function restoreTodo(index) {
     if (index < 0 || index >= state.done.length) return;
-
     if (state.todos.length >= MAX_ITEMS) {
       showStatus('待办已满 10 条，无法恢复');
       return;
     }
-
     var item = state.done.splice(index, 1)[0];
     state.todos.push(item);
-    save();
-    render();
+    save(); render();
   }
 
   function deleteDone(index) {
     if (index < 0 || index >= state.done.length) return;
     state.done.splice(index, 1);
-    save();
-    render();
+    save(); render();
   }
 
   function switchTab(viewId) {
@@ -412,20 +533,16 @@
     }
   }
 
-  // ===== 展开：CSS 动画 + 窗口变大 =====
   function expand() {
     sidebar.classList.add('expanded');
     if (typeof window.__resizeToExpanded === 'function') {
       window.__resizeToExpanded();
     }
     setTimeout(function () {
-      if (sidebar.classList.contains('expanded')) {
-        input.focus();
-      }
-    }, 300);
+      if (sidebar.classList.contains('expanded')) input.focus();
+    }, 250);
   }
 
-  // ===== 收起：CSS 动画 + 窗口缩小 =====
   function collapse() {
     sidebar.classList.remove('expanded');
     if (typeof window.__resizeToCollapsed === 'function') {
@@ -433,33 +550,24 @@
     }
   }
 
+  // 点击标签：没拖动过才展开
   label.addEventListener('click', function (e) {
     e.stopPropagation();
-    if (sidebar.classList.contains('expanded')) {
-      collapse();
-    } else {
-      expand();
-    }
+    if (moved) return;
+    if (sidebar.classList.contains('expanded')) collapse();
+    else expand();
   });
 
-  content.addEventListener('click', function (e) {
-    e.stopPropagation();
-  });
+  content.addEventListener('click', function (e) { e.stopPropagation(); });
 
   sidebar.addEventListener('mouseenter', function () {
-    if (hideTimer) {
-      clearTimeout(hideTimer);
-      hideTimer = null;
-    }
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
   });
 
   sidebar.addEventListener('mouseleave', function () {
     if (!sidebar.classList.contains('expanded')) return;
     if (hideTimer) clearTimeout(hideTimer);
-    hideTimer = setTimeout(function () {
-      hideTimer = null;
-      collapse();
-    }, 150);
+    hideTimer = setTimeout(function () { hideTimer = null; collapse(); }, 150);
   });
 
   for (var t = 0; t < tabs.length; t++) {
@@ -469,16 +577,10 @@
     });
   }
 
-  addBtn.addEventListener('click', function (e) {
-    e.stopPropagation();
-    addTodo();
-  });
+  addBtn.addEventListener('click', function (e) { e.stopPropagation(); addTodo(); });
 
   input.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' || e.keyCode === 13) {
-      e.preventDefault();
-      addTodo();
-    }
+    if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); addTodo(); }
   });
 
   todoList.addEventListener('click', function (e) {
@@ -490,17 +592,9 @@
 
   doneList.addEventListener('click', function (e) {
     var restoreBtn = e.target.closest('.restore-btn');
-    if (restoreBtn) {
-      e.stopPropagation();
-      restoreTodo(Number(restoreBtn.getAttribute('data-index')));
-      return;
-    }
-
+    if (restoreBtn) { e.stopPropagation(); restoreTodo(Number(restoreBtn.getAttribute('data-index'))); return; }
     var deleteBtn = e.target.closest('.delete-btn');
-    if (deleteBtn) {
-      e.stopPropagation();
-      deleteDone(Number(deleteBtn.getAttribute('data-index')));
-    }
+    if (deleteBtn) { e.stopPropagation(); deleteDone(Number(deleteBtn.getAttribute('data-index'))); }
   });
 
   load();
