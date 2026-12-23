@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>左侧边待办便签</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Microsoft YaHei","微软雅黑",Arial,sans-serif}
+button,input{font-family:inherit}
+#sidebar{position:fixed;inset:0;background:#FFBA78;overflow:hidden;z-index:9999;display:flex;align-items:stretch;transition:background .2s}
+#sidebar.expanded{background:#FFF6EC}
+#label{width:100%;height:100%;cursor:pointer;user-select:none;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;font-weight:bold;color:#8f4f18;line-height:1.3}
+#sidebar.expanded #label{display:none}
+#content{display:none;flex:1;min-width:0;padding:10px;overflow:hidden}
+#sidebar.expanded #content{display:flex;flex-direction:column;animation:fadeIn .18s}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tab{flex:1;padding:6px 4px;font-size:13px;border:1px solid rgba(224,160,100,.55);border-radius:4px;background:transparent;color:#b06a2c;cursor:pointer}
+.tab.active{border-color:rgba(224,160,100,.95);color:#8f4f18;font-weight:bold}
+.status{display:none;font-size:11px;color:#7a3e00;background:rgba(255,255,255,.78);border:1px solid rgba(255,152,0,.3);border-radius:4px;padding:4px 6px;margin-bottom:6px}
+.status.show{display:block}
+.view{display:none;flex:1;min-height:0;flex-direction:column;overflow:hidden}
+.view.active{display:flex}
+.row{display:flex;gap:6px;margin-bottom:6px;align-items:center}
+#todoInput{flex:1;min-width:0;padding:6px 8px;font-size:13px;border:2px solid #b8b8b8;border-radius:4px;background:#f0f0f0;color:#1f1f1f;outline:none}
+#todoInput:focus{border-color:#9e9e9e;background:#fafafa}
+button{padding:5px 8px;font-size:12px;border:1px solid rgba(180,150,120,.25);border-radius:4px;background:rgba(255,255,255,.85);color:#1f1f1f;cursor:pointer}
+button:hover{background:#fff}
+ul{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow-y:auto}
+li{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 4px;border-bottom:1px solid rgba(180,150,120,.18);font-size:13px;color:#1f1f1f}
+.todo-item{cursor:pointer}
+.todo-item:hover{background:rgba(255,255,255,.35)}
+.todo-text,.done-item span{flex:1;word-break:break-all}
+.done-item span{color:rgba(0,0,0,.5);text-decoration:line-through}
+.empty{color:rgba(0,0,0,.5);font-size:12px;justify-content:center;border-bottom:none}
+.small-btn{padding:3px 6px;font-size:11px}
+.tip{font-size:11px;color:rgba(0,0,0,.55);margin-bottom:5px}
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <div id="label" title="点击展开 / 按住拖动"><span>便</span><span>签</span></div>
+  <div id="content">
+    <div class="tabs">
+      <button class="tab active" data-view="todoView">待办 <span id="todoCount">0</span></button>
+      <button class="tab" data-view="doneView">已完成 <span id="doneCount">0</span></button>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="todoView" class="view active">
+      <div class="row"><input id="todoInput" placeholder="输入待办，回车或点添加"><button id="addBtn">添加</button></div>
+      <div class="tip">点击待办整行即可标记为已完成</div>
+      <ul id="todoList"></ul>
+    </div>
+    <div id="doneView" class="view">
+      <div class="tip">点击“恢复”可回到待办，点击“删除”可移除</div>
+      <ul id="doneList"></ul>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const MAX = 10, KEY = 'side_todo_v3';
+  const sb = $('sidebar'), input = $('todoInput'), statusEl = $('status');
+  let state = { todos: [], done: [] }, statusTimer, hideTimer, drag = null;
+  try { const p = JSON.parse(localStorage.getItem(KEY)); if (p && Array.isArray(p.todos) && Array.isArray(p.done)) state = p; } catch (e) {}
+  state.todos = state.todos.slice(0, MAX); state.done = state.done.slice(-MAX);
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const showStatus = msg => { statusEl.textContent = msg; statusEl.classList.add('show'); clearTimeout(statusTimer); statusTimer = setTimeout(() => { statusEl.classList.remove('show'); statusEl.textContent = ''; }, 2200); };
+  const render = () => {
+    $('todoCount').textContent = state.todos.length; $('doneCount').textContent = state.done.length;
+    $('todoList').innerHTML = state.todos.length ? state.todos.map((t, i) => `<li class="todo-item" data-index="${i}" title="点击标记为已完成"><span class="todo-text">${esc(t)}</span><button class="done-btn small-btn" data-index="${i}">完成</button></li>`).join('') : '<li class="empty">暂无待办</li>';
+    $('doneList').innerHTML = state.done.length ? state.done.map((t, i) => `<li class="done-item"><span>${esc(t)}</span><button class="restore-btn small-btn" data-index="${i}">恢复</button><button class="delete-btn small-btn" data-index="${i}">删除</button></li>`).join('') : '<li class="empty">暂无已完成</li>';
+  };
+  const addTodo = () => { const text = input.value.trim(); if (!text) return; if (state.todos.length >= MAX) return showStatus('待办最多保存 10 条，请先完成或清理'); state.todos.push(text); input.value = ''; save(); render(); input.focus(); };
+  const completeTodo = i => { if (i < 0 || i >= state.todos.length) return; const item = state.todos.splice(i, 1)[0]; if (state.done.length >= MAX) { state.done.shift(); showStatus('已完成已满 10 条，已自动移除最早一条'); } state.done.push(item); save(); render(); };
+  const restoreTodo = i => { if (i < 0 || i >= state.done.length) return; if (state.todos.length >= MAX) return showStatus('待办已满 10 条，无法恢复'); state.todos.push(state.done.splice(i, 1)[0]); save(); render(); };
+  const deleteDone = i => { if (i < 0 || i >= state.done.length) return; state.done.splice(i, 1); save(); render(); };
+  const expand = () => { sb.classList.add('expanded'); if (window.__resizeToExpanded) window.__resizeToExpanded(); setTimeout(() => { if (sb.classList.contains('expanded')) input.focus(); }, 250); };
+  const collapse = () => { sb.classList.remove('expanded'); if (window.__resizeToCollapsed) window.__resizeToCollapsed(); };
+  const label = $('label');
+  label.addEventListener('pointerdown', e => {
+    if (sb.classList.contains('expanded')) return;
+    e.preventDefault();
+    if (!window.__setWindowY) { drag = { moved: false }; return; }
+    label.setPointerCapture(e.pointerId);
+    drag = { startY: e.screenY, startWinY: window.__getWindowY(), moved: false };
+  });
+  label.addEventListener('pointermove', e => {
+    if (!drag || !window.__setWindowY) return;
+    const dy = e.screenY - drag.startY;
+    if (Math.abs(dy) > 3) drag.moved = true;
+    if (drag.moved) window.__setWindowY(drag.startWinY + dy);
+  });
+  document.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const moved = drag.moved; drag = null;
+    if (!moved) expand();
+  });
+  label.addEventListener('pointercancel', () => { drag = null; });
+  $('content').addEventListener('click', e => e.stopPropagation());
+  sb.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+  sb.addEventListener('mouseleave', () => { if (!sb.classList.contains('expanded')) return; clearTimeout(hideTimer); hideTimer = setTimeout(collapse, 150); });
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', e => { e.stopPropagation(); document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t)); document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === t.dataset.view)); }));
+  $('addBtn').addEventListener('click', e => { e.stopPropagation(); addTodo(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); addTodo(); } });
+  $('todoList').addEventListener('click', e => { const li = e.target.closest('.todo-item'); if (!li) return; e.stopPropagation(); completeTodo(Number(li.dataset.index)); });
+  $('doneList').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const i = Number(b.dataset.index); if (b.classList.contains('restore-btn')) restoreTodo(i); else if (b.classList.contains('delete-btn')) deleteDone(i); });
+  render();
+})();
+</script>
+</body>
+</html>
